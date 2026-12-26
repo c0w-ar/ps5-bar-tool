@@ -14,6 +14,8 @@ This is WIP.
 
 First install the ps5-payload-sdk
 
+The payload only starts on firmware versions known to the SDK it was built with. For 14.40 and 14.42, use an SDK that includes commit `dfcd88c` ("Added 14.42 Support") or later.
+
 ```sh
 make
 ```
@@ -41,6 +43,8 @@ Send the payload
 socat -t 99999 - TCP:YOUR_PS5_IP:9021 < ps5-bar-tool.elf
 ```
 
-Wait until it finishes.
+Wait until it finishes. Notifications on the PS5 show when it starts, when it ends and what went wrong.
+
+The console backup is stored in a dated subfolder (e.g. `BACKUP/YYYYMMDDHHMM_00/`). Move its files directly into `BACKUP` first.
 
 You'll find a log file in the folder.
