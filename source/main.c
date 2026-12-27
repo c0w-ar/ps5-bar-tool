@@ -17,7 +17,53 @@ char *segment_name[] = {
         "5_tmpBackupRebootData.dat"
 };
 
+typedef struct notify_request {
+    char useless1[45];
+    char message[3075];
+} notify_request_t;
+
+int sceKernelSendNotificationRequest(int, notify_request_t*, size_t, int);
+
+static void notify(const char *format, ...) {
+    static notify_request_t req;
+    va_list args;
+    memset(&req, 0, sizeof(req));
+    va_start(args, format);
+    vsnprintf(req.message, sizeof(req.message), format, args);
+    va_end(args);
+    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+}
+
+// Checks what is needed before touching the archive. Returns 0 if all is there
+static int preflight(void) {
+    char path[0x80];
+    struct stat st;
+    int fd;
+
+    if (stat(MAIN_DIR "archive.dat", &st) == -1) {
+        for (int i = 1; i < 8; i++) {
+            snprintf(path, sizeof(path), "/mnt/usb%d/PS5/EXPORT/BACKUP/archive.dat", i);
+            if (stat(path, &st) == 0) {
+                notify("ps5-bar-tool: archive.dat is on usb%d. Leave only that drive connected and try again.", i);
+                return -1;
+            }
+        }
+        notify("ps5-bar-tool: PS5/EXPORT/BACKUP/archive.dat not found on usb0.");
+        return -1;
+    }
+    fd = open("/dev/bar", O_RDWR, 0);
+    if (fd < 0) {
+        log_printf("Failed to open /dev/bar, errno %d\n", errno);
+        notify("ps5-bar-tool: cannot open /dev/bar (errno %d).", errno);
+        return -1;
+    }
+    close(fd);
+    return 0;
+}
+
 int main() {
+    int files_ok = 0;
+    int files_failed = 0;
 
     bar_session session;
     bar_file_header* f_header;
@@ -25,8 +71,17 @@ int main() {
     void* buffer = NULL;
     uint64_t decrypted_size;
 
+    memset(&session, 0, sizeof(session));
+    notify("ps5-bar-tool: started");
+    if (preflight() != 0)
+        return 1;
+
     // Read header size 0x58
-    read_header(&session);
+    if (read_header(&session) != 0) {
+        notify("ps5-bar-tool: could not read archive.dat. See ps5-bar-tool.log.");
+        return 1;
+    }
+    notify("ps5-bar-tool: archive accepted, working. Do not remove the USB drive.");
 
     // This header is 0x400
     decrypted_size = decrypt_segment(&session, &buffer, 1, 0, 0);
@@ -138,11 +193,16 @@ int main() {
                 int fd_dump = open(dump_path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
                 if (fd_dump == -1) {
                     log_printf("\nError opening file for write: %s\n", dump_path);
+                    free(dump_path);
+                    files_failed++;
                     continue;
                 }
 
                 // Embedded Files start at index 0x2710
-                decrypt_segment_to_fd(&session, fd_dump, i+0x2710, (int) file_list[i].special);
+                if (decrypt_segment_to_fd(&session, fd_dump, i+0x2710, (int) file_list[i].special) == 0)
+                    files_ok++;
+                else
+                    files_failed++;
                 close(fd_dump);
                 free(dump_path);
             }
@@ -150,7 +210,9 @@ int main() {
         }
     }
 
+    log_printf("\nExtracted: %d  Failed: %d\n", files_ok, files_failed);
     log_printf("\nps5-bar-tool finished!!\n");
+    notify("ps5-bar-tool: finished. %d files extracted, %d failed.", files_ok, files_failed);
     log_printf("\n\n\n");
 
 cleanup:
@@ -261,6 +323,7 @@ int read_header(bar_session* session) {
     ret = bar_context_destroy(session->context);
     if (ret!=0) {
         log_printf("Something went wrong while destroying context\n");
+        ret = 0;
     }
     session->context = 0;
 
